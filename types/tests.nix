@@ -43,6 +43,54 @@ lib.fix (
     };
     str = self.string;
 
+    structure = {
+      testPrimitive = {
+        expr = types.string.structure { };
+        expected.kind = "string";
+      };
+      testNested = {
+        expr = (((types.listOf (types.attrsOf types.int)).structure { }).elem.structure { }).elem.name;
+        expected = "int";
+      };
+      testUnion = {
+        expr = map (t: t.name) ((types.union [ types.int types.string ]).structure { }).types;
+        expected = [ "int" "string" ];
+      };
+      testEnum = {
+        expr = (types.enum "e" [ "a" "b" ]).structure { };
+        expected = { kind = "enum"; elems = [ "a" "b" ]; };
+      };
+      testStructOverride = {
+        expr =
+          let
+            s = ((types.struct "s" { a = types.int; }).override { unknown = false; }).structure { };
+          in
+          { inherit (s) kind total unknown; members = lib.attrNames s.members; };
+        expected = { kind = "struct"; total = true; unknown = false; members = [ "a" ]; };
+      };
+      testRenameKeeps = {
+        expr = ((types.rename "x" (types.listOf types.int)).structure { }).kind;
+        expected = "listOf";
+      };
+      testRenameOpaque = {
+        expr = types.rename "x" (types.typedef "string" (_: true)) ? structure;
+        expected = false;
+      };
+      # Verification errors pretty-print the value, which must terminate for recursive types
+      testRecursivePrettyPrint = {
+        expr =
+          let
+            tree = types.attrsOf (types.rename "node" (types.union [ types.string tree ]));
+          in
+          lib.isString (types.string.verify tree);
+        expected = true;
+      };
+      testCustomIsOpaque = {
+        expr = types.typedef "string" (_: true) ? structure;
+        expected = false;
+      };
+    };
+
     # Dummy out for coverage
     typedef = {
       testValid = {

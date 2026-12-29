@@ -48,6 +48,22 @@
 
   On error `check` throws. On success it returns the value that was passed in.
 
+  - Introspection
+
+  Built-in types have a `structure` function that describes how the type is composed:
+  ``` nix
+  ((korora.listOf korora.string).structure { }).kind      # "listOf"
+  ((korora.listOf korora.string).structure { }).elem.name # "string"
+  ```
+  `kind` is the name of the type constructor. The other attributes depend on the kind:
+  - `listOf`, `attrsOf`, `option` & `optionalAttr`: `elem`
+  - `union`, `intersection` & `tuple`: `types`
+  - `enum`: `elems`
+  - `struct`: `members`, `total` & `unknown`
+
+  Types declared with `typedef` & `typedef'` have no `structure`.
+  `structure` does not describe custom struct verification functions, so use `verify` to validate values.
+
   # Examples
   For usage example see [tests.nix](./tests.nix).
 
@@ -112,6 +128,10 @@ let
         recurse 0
       );
 
+  # Attach a machine-readable description of how a type is composed.
+  # This is a function because types can be recursive, and error messages pretty-print types in full.
+  withStructure = structure: type: type // { structure = _: structure; };
+
   addErrorContext = context: error: if error == null then null else "${context}: ${error}";
 
   fix =
@@ -159,7 +179,7 @@ fix (self: {
   /*
     String
   */
-  string = self.typedef "string" isString;
+  string = withStructure { kind = "string"; } (self.typedef "string" isString);
 
   /*
     Type alias for string
@@ -169,76 +189,80 @@ fix (self: {
   /*
     Any
   */
-  any = self.typedef' "any" (_: null);
+  any = withStructure { kind = "any"; } (self.typedef' "any" (_: null));
 
   /*
     Never
   */
-  never = self.typedef "never" (_: false);
+  never = withStructure { kind = "never"; } (self.typedef "never" (_: false));
 
   /*
     Int
   */
-  int = self.typedef "int" isInt;
+  int = withStructure { kind = "int"; } (self.typedef "int" isInt);
 
   /*
     Single precision floating point
   */
-  float = self.typedef "float" isFloat;
+  float = withStructure { kind = "float"; } (self.typedef "float" isFloat);
 
   /*
     Either an int or a float
   */
-  number = self.typedef "number" (v: isInt v || isFloat v);
+  number = withStructure { kind = "number"; } (self.typedef "number" (v: isInt v || isFloat v));
 
   /*
     Bool
   */
-  bool = self.typedef "bool" isBool;
+  bool = withStructure { kind = "bool"; } (self.typedef "bool" isBool);
 
   /*
     Null
   */
-  null = self.typedef "null" isNull;
+  null = withStructure { kind = "null"; } (self.typedef "null" isNull);
 
   /*
     Attribute with undefined attribute types
   */
-  attrs = self.typedef "attrs" isAttrs;
+  attrs = withStructure { kind = "attrs"; } (self.typedef "attrs" isAttrs);
 
   /*
     Attribute with undefined element types
   */
-  list = self.typedef "list" isList;
+  list = withStructure { kind = "list"; } (self.typedef "list" isList);
 
   /*
     Function
   */
-  function = self.typedef "function" isFunction;
+  function = withStructure { kind = "function"; } (self.typedef "function" isFunction);
 
   /*
     Path
   */
-  path = self.typedef "path" isPath;
+  path = withStructure { kind = "path"; } (self.typedef "path" isPath);
 
   /*
     Value that may not technically be a path, but has path-like properties
     Either an actual path `./foo`, a derivation, or a string
   */
-  pathLike = self.typedef "pathLike" (v: isPath v || isDerivation v || isString v);
+  pathLike = withStructure { kind = "pathLike"; } (
+    self.typedef "pathLike" (v: isPath v || isDerivation v || isString v)
+  );
 
   /*
     Derivation
   */
-  derivation = self.typedef "derivation" isDerivation;
+  derivation = withStructure { kind = "derivation"; } (self.typedef "derivation" isDerivation);
 
   # Polymorphic types
 
   /*
     Type
   */
-  type = self.typedef "type" (
-    v: isAttrs v && v ? name && isString v.name && v ? verify && isFunction v.verify
+  type = withStructure { kind = "type"; } (
+    self.typedef "type" (
+      v: isAttrs v && v ? name && isString v.name && v ? verify && isFunction v.verify
+    )
   );
 
   /*
@@ -252,7 +276,12 @@ fix (self: {
       inherit (t) verify;
       withErrorContext = addErrorContext "in ${name}";
     in
-    self.typedef' name (v: if v == null then null else withErrorContext (verify v));
+    withStructure {
+      kind = "option";
+      elem = t;
+    } (
+      self.typedef' name (v: if v == null then null else withErrorContext (verify v))
+    );
 
   /*
     listOf<t>
@@ -265,7 +294,12 @@ fix (self: {
       inherit (t) verify;
       withErrorContext = addErrorContext "in ${name} element";
     in
-    self.typedef' name (v: if !isList v then typeError name v else withErrorContext (all' verify v));
+    withStructure {
+      kind = "listOf";
+      elem = t;
+    } (
+      self.typedef' name (v: if !isList v then typeError name v else withErrorContext (all' verify v))
+    );
 
   /*
     listOf<t>
@@ -278,8 +312,13 @@ fix (self: {
       inherit (t) verify;
       withErrorContext = addErrorContext "in ${name} value";
     in
-    self.typedef' name (
-      v: if !isAttrs v then typeError name v else withErrorContext (all' verify (attrValues v))
+    withStructure {
+      kind = "attrsOf";
+      elem = t;
+    } (
+      self.typedef' name (
+        v: if !isAttrs v then typeError name v else withErrorContext (all' verify (attrValues v))
+      )
     );
 
   /*
@@ -293,7 +332,12 @@ fix (self: {
       name = "union<${concatStringsSep "," (map (t: t.name) types)}>";
       funcs = map (t: t.verify) types;
     in
-    self.typedef name (v: any (func: func v == null) funcs);
+    withStructure {
+      kind = "union";
+      inherit types;
+    } (
+      self.typedef name (v: any (func: func v == null) funcs)
+    );
 
   /*
     intersection<types...>
@@ -306,7 +350,12 @@ fix (self: {
       name = "intersection<${concatStringsSep "," (map (t: t.name) types)}>";
       funcs = map (t: t.verify) types;
     in
-    self.typedef name (v: all (func: func v == null) funcs);
+    withStructure {
+      kind = "intersection";
+      inherit types;
+    } (
+      self.typedef name (v: all (func: func v == null) funcs)
+    );
 
   /*
     rename<name, type>
@@ -324,7 +373,10 @@ fix (self: {
     );
     ```
   */
-  rename = name: type: self.typedef' name type.verify;
+  rename =
+    name: type:
+    self.typedef' name type.verify
+    // (if type ? structure then { inherit (type) structure; } else { });
 
   /*
     struct<name, members...>
@@ -485,6 +537,10 @@ fix (self: {
         (self.typedef' name (v: withErrorContext (if !isAttrs v then typeError name v else verify' v)))
         // {
           override = mkStruct';
+          structure = _: {
+            kind = "struct";
+            inherit members total unknown;
+          };
         };
     in
     mkStruct' { };
@@ -499,7 +555,12 @@ fix (self: {
       inherit (t) verify;
       withErrorContext = addErrorContext "in ${name}";
     in
-    self.typedef' name (v: withErrorContext (verify v));
+    withStructure {
+      kind = "optionalAttr";
+      elem = t;
+    } (
+      self.typedef' name (v: withErrorContext (verify v))
+    );
 
   /*
     enum<name, elems...>
@@ -510,8 +571,13 @@ fix (self: {
     # List of allowable enum members
     elems:
     assert isList elems;
-    self.typedef' name (
-      v: if elem v elems then null else "'${toPretty v}' is not a member of enum '${name}'"
+    withStructure {
+      kind = "enum";
+      inherit elems;
+    } (
+      self.typedef' name (
+        v: if elem v elems then null else "'${toPretty v}' is not a member of enum '${name}'"
+      )
     );
 
   /*
@@ -532,11 +598,16 @@ fix (self: {
         else if (elemAt funcs i) (elemAt v i) != null then ("in element ${toString i}: ${(elemAt funcs i) (elemAt v i)}")
         else verifyValue v (i + 1);
     in
-    self.typedef' name (
-      v:
-      if ! isList v then typeError name v
-      else if (length v) != len then "Expected tuple to have length ${toString len} but value '${toPretty v}' has length ${toString (length v)}"
-      else withErrorContext (verifyValue v 0)
+    withStructure {
+      kind = "tuple";
+      types = members;
+    } (
+      self.typedef' name (
+        v:
+        if ! isList v then typeError name v
+        else if (length v) != len then "Expected tuple to have length ${toString len} but value '${toPretty v}' has length ${toString (length v)}"
+        else withErrorContext (verifyValue v 0)
+      )
     );
 
   /*

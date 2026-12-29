@@ -48,6 +48,22 @@ in value
 
 On error `check` throws. On success it returns the value that was passed in.
 
+- Introspection
+
+Built-in types have a `structure` function that describes how the type is composed:
+``` nix
+((korora.listOf korora.string).structure { }).kind      # "listOf"
+((korora.listOf korora.string).structure { }).elem.name # "string"
+```
+`kind` is the name of the type constructor. The other attributes depend on the kind:
+- `listOf`, `attrsOf`, `option` & `optionalAttr`: `elem`
+- `union`, `intersection` & `tuple`: `types`
+- `enum`: `elems`
+- `struct`: `members`, `total` & `unknown`
+
+Types declared with `typedef` & `typedef'` have no `structure`.
+`structure` does not describe custom struct verification functions, so use `verify` to validate values.
+
 # Examples
 For usage example see [tests.nix](./tests.nix).
 
